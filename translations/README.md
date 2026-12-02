@@ -62,7 +62,7 @@ python tools/xlsx2md.py --list "路径/【GOR100010M10】画面処理仕様書_�
 python tools/xlsx2md.py "路径/【GOR100010M10】画面処理仕様書_発注入力.xlsx" \
     --sheet "(6)" -o .research/events.md
 
-# 整个目录批量转（145 份约需 10 分钟）
+# 整个目录批量转（121 份，约需 10 分钟）
 python tools/xlsx2md.py --dir "路径/論理設計書" -o .research/md --skip-backup
 ```
 
