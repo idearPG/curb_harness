@@ -61,8 +61,13 @@ REF_RE = re.compile(r"\[\[([^\]\|#]+)(?:#[^\]]*)?\]\]")
 #: 隐式引用（日式交叉引用，需人工确认）
 SOFT_REF_RE = re.compile(r"\(\d+(?:-\d+)?\)[^\n]{0,20}?No\.\s*\d+")
 
-#: 编号步骤 (1) (2) ... 或 1. 1.1
-STEP_RE = re.compile(r"^\s*\((\d+)\)\s+")
+#: 编号步骤 (1) (2) ... —— 全局有效
+#: 编号步骤 (1) (2) ... —— 允许前面带列表符号，如「- (1) ...」
+STEP_RE = re.compile(r"^\s*(?:[-*+]\s+)?[\(（](\d+)[\)）]\s+")
+#: markdown 有序列表步骤 1. 2. —— 只在流程/事件类章节里算，避免把参考列表当步骤
+LIST_STEP_RE = re.compile(r"^ {0,4}(\d{1,2})[.．、)]\s+\S")
+#: 章节标题里出现这些词，才把有序列表当作「处理流程」
+PROC_HEADING_RE = re.compile(r"流程|フロー|事件|步骤|手順|处理|処理|校验|チェック|连动|連動|判断")
 TRACE_RE = re.compile(r"Curb-Trace:\s*([^\n]+)")
 
 EXCLUDE_DIRS = {".git", "node_modules", "dist", "build", "__pycache__", ".venv", "archive"}
@@ -147,6 +152,7 @@ def check_file(path: Path, id_index: dict | None = None) -> DocStat:
     step_seq: list[tuple[int, int]] = []   # (line_no, step_no)
     table_ok = False
     in_code = False
+    cur_heading = ""
 
     for i, line in enumerate(lines, 1):
         stripped = line.strip()
@@ -197,7 +203,12 @@ def check_file(path: Path, id_index: dict | None = None) -> DocStat:
                         "隐式交叉引用，无法自动校验；建议改写为 [[ID#小节]]"))
 
         # --- 步骤编号 ---
+        if stripped.startswith("#"):
+            cur_heading = stripped
         m = STEP_RE.match(line)
+        if not m and not in_code and PROC_HEADING_RE.search(cur_heading) \
+                and not stripped.startswith(("|", ">")):
+            m = LIST_STEP_RE.match(line)
         if m:
             step_seq.append((i, int(m.group(1))))
             stat.steps += 1
@@ -247,7 +258,8 @@ def score_doc(stat: DocStat, text: str) -> dict:
     add("2 术语一致性", 5 if stat.vague == 0 else max(0, 5 - stat.vague))
     add("3 每条可写成会失败的测试", 20 if stat.vague == 0 else (10 if stat.vague <= 3 else 0),
         "不可判定措辞 %d 处" % stat.vague)
-    add("4 处理流程编号到步", 10 if stat.steps >= 1 else 0, "检出编号步骤 %d 个" % stat.steps)
+    add("4 处理流程编号到步", 10 if stat.steps >= 3 else (5 if stat.steps >= 1 else 0),
+        "检出编号步骤 %d 个" % stat.steps)
     add("5 异常分支独立定义", 10 if re.search(r"\((\d+)-\d+\)|异常|例外|【异常】", text) else 0)
     add("6 数据访问逐条定义", 10 if re.search(r"\b(?:T|M|S)\d{4}_[A-Z0-9_]+", text) else 0)
     add("7 界面/接口逐格定义", 10 if stat.lines > 60 else 5, "文档规模 %d 行" % stat.lines)
@@ -694,8 +706,7 @@ def main(argv=None) -> int:
         return cmd_init(args)
 
     if args.cmd == "check":
-        index = collect_doc_ids(args.paths)
-        stats = [check_file(f, index) for f in iter_markdown(args.paths)]
+        stats = [check_file(f) for f in iter_markdown(args.paths)]
         results = []
         bad = 0
         for st in stats:
